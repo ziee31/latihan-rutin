@@ -2,6 +2,7 @@
 // Selama masih berawalan "ISI", aplikasi berjalan dalam mode lokal tanpa login Google.
 const FIREBASE_CONFIG={apiKey:"AIzaSyDODUldSXA7S-ZemTCLsxoklCGv-lfr5og",authDomain:"latihan-rutin.firebaseapp.com",projectId:"latihan-rutin",appId:"1:514567355945:web:ac119b18eb5083173e2638"};
 const DAYS=['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu'];
+const MONTHS=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 const GOAL={cut:'turun berat badan',keep:'jaga berat badan',gain:'naik berat badan'};
 const TIPS=[
 {id:'t1',t:'Form push up yang aman',c:20,u:'p',b:'Letakkan tangan sedikit lebih lebar dari bahu, badan lurus dari kepala sampai tumit, dan turun sampai dada hampir menyentuh lantai. Jaga pinggul agar tidak turun atau naik.'},
@@ -13,13 +14,14 @@ const TIPS=[
 {id:'t7',t:'Pemanasan 5 menit',c:15,u:'c',b:'Lakukan jumping jack 1 menit, putaran bahu dan pinggul 1 menit, bodyweight squat 10 kali, lalu push up ringan 5 kali. Tubuh siap, risiko cedera turun.'},
 {id:'t8',t:'HIIT 10 menit di rumah',c:25,u:'c',b:'Kerjakan 30 detik gerak, 30 detik istirahat: burpee, mountain climber, squat jump, jumping jack. Ulangi 2 putaran lengkap. Berhenti bila pusing atau nyeri.'}
 ];
-const fresh=()=>({v:1,profile:null,sched:{0:[],1:[],2:[],3:[],4:[],5:[],6:[]},done:{},points:0,coins:0,streak:{n:0,last:''},unlocked:[]});
+const fresh=()=>({v:1,profile:null,sched:{0:[],1:[],2:[],3:[],4:[],5:[],6:[]},done:{},hist:{},points:0,coins:0,streak:{n:0,last:'',days:[]},unlocked:[]});
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const today=()=>key(new Date());
 const dIdx=()=>(new Date().getDay()+6)%7;
 let S=null,ref=null,U=null,FB=null,authReady=false,cur='latihan',sel=dIdx(),editing=false,dirty=false,tm=null,chain=Promise.resolve();
+let calM=new Date().getMonth(),calY=new Date().getFullYear(),pickDate=today();
 const LK='latihan-rutin-v1';
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2800)}
@@ -31,6 +33,17 @@ async function load(){
   if(fail){ref=null;toast('Tidak bisa terhubung ke akun. Data belum tersinkron.')}
   if(!data){try{data=JSON.parse(localStorage.getItem(LKU()))}catch(e){}}
   S=Object.assign(fresh(),data||{});
+  S.streak=Object.assign({n:0,last:'',days:[]},S.streak||{});
+  S.hist=S.hist||{};
+  // Migrasi data lama jika sudah punya streak/done sebelumnya
+  if(S.streak.last&&!S.streak.days.includes(S.streak.last))S.streak.days.push(S.streak.last);
+  Object.keys(S.done||{}).forEach(k=>{
+    if((S.done[k]||[]).length&&!S.streak.days.includes(k))S.streak.days.push(k);
+    if(!S.hist[k]&&(S.done[k]||[]).length){
+      const d=new Date(k+'T00:00:00'),idx=(d.getDay()+6)%7;
+      S.hist[k]=(S.sched[idx]||[]).filter(e=>S.done[k].includes(e.id)).map(e=>({id:e.id,n:e.n,r:e.r,s:e.s,u:e.u}));
+    }
+  });
 }
 function startAuth(){
   const ok=window.firebase&&FIREBASE_CONFIG.apiKey&&!FIREBASE_CONFIG.apiKey.startsWith('ISI');
@@ -66,6 +79,7 @@ function daily(){
   const y=new Date();y.setDate(y.getDate()-1);
   S.streak.n=S.streak.last===key(y)?S.streak.n+1:1;
   S.streak.last=t;
+  if(!S.streak.days.includes(t))S.streak.days.push(t);
   const r=10+5*(Math.min(S.streak.n,7)-1);
   S.coins+=r;save();return r;
 }
@@ -132,8 +146,87 @@ function add(){
 function del(id){S.sched[sel]=S.sched[sel].filter(e=>e.id!==id);save();render()}
 function tog(id){
   const t=today(),a=S.done[t]=S.done[t]||[],i=a.indexOf(id);
-  if(i<0){a.push(id);S.points+=10;toast('+10 poin')}else{a.splice(i,1);S.points=Math.max(0,S.points-10)}
+  const h=S.hist[t]=S.hist[t]||[];
+  if(i<0){
+    a.push(id);S.points+=10;toast('+10 poin');
+    const item=(S.sched[dIdx()]||[]).find(e=>e.id===id);
+    if(item&&!h.some(e=>e.id===id))h.push({id:item.id,n:item.n,r:item.r,s:item.s,u:item.u});
+  }else{
+    a.splice(i,1);S.points=Math.max(0,S.points-10);
+    const hi=h.findIndex(e=>e.id===id);if(hi>=0)h.splice(hi,1);
+    if(!h.length)delete S.hist[t];
+  }
   save();render();
+}
+
+function fmtDateId(k){
+  const d=new Date(k+'T00:00:00');
+  return DAYS[(d.getDay()+6)%7]+', '+d.getDate()+' '+MONTHS[d.getMonth()]+' '+d.getFullYear();
+}
+function mvCal(dir){
+  calM+=dir;
+  if(calM<0){calM=11;calY--}
+  if(calM>11){calM=0;calY++}
+  render();
+}
+function riw(){
+  const t=today();
+  const first=new Date(calY,calM,1);
+  const startOffset=(first.getDay()+6)%7;
+  const totalDays=new Date(calY,calM+1,0).getDate();
+  const cells=[];
+  for(let i=0;i<startOffset;i++)cells.push('<div class="cal-c empty"></div>');
+  for(let d=1;d<=totalDays;d++){
+    const k=calY+'-'+String(calM+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+    const hasEx=(S.hist[k]||[]).length>0;
+    const hasLogin=(S.streak.days||[]).includes(k);
+    const isSel=pickDate===k,isToday=t===k;
+    let cls='cal-c';
+    if(hasEx)cls+=' done';
+    else if(hasLogin)cls+=' login-only';
+    if(isSel)cls+=' sel';
+    if(isToday)cls+=' tod';
+    cells.push(`<button class="${cls}" onclick="pickDate='${k}';render()" aria-label="${fmtDateId(k)}">${d}${hasEx?'<i></i>':''}</button>`);
+  }
+  const pickedList=S.hist[pickDate]||[];
+  const pickedLogin=(S.streak.days||[]).includes(pickDate);
+  const activeDates=Object.keys(S.hist).filter(k=>(S.hist[k]||[]).length>0).sort().reverse();
+  const totalSessions=activeDates.length;
+  const totalExCount=activeDates.reduce((sum,k)=>sum+S.hist[k].length,0);
+
+  return `<div class="card"><div class="row">
+    <div><div class="n" style="font-size:32px">${S.streak.n} hari</div><span class="m">Streak saat ini</span></div>
+    <div><div class="n" style="font-size:32px">${totalSessions} hari</div><span class="m">Hari berlatih</span></div>
+    <div><div class="n" style="font-size:32px">${totalExCount}</div><span class="m">Total latihan</span></div>
+  </div></div>
+
+  <div class="card">
+    <div class="cal-head">
+      <button class="btn g sm" onclick="mvCal(-1)" aria-label="Bulan sebelumnya">‹</button>
+      <h2>${MONTHS[calM]} ${calY}</h2>
+      <button class="btn g sm" onclick="mvCal(1)" aria-label="Bulan berikutnya">›</button>
+    </div>
+    <div class="cal-dow">${['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(d=>`<span>${d}</span>`).join('')}</div>
+    <div class="cal-grid">${cells.join('')}</div>
+    <div class="cal-leg">
+      <span><b class="dot done"></b> Latihan selesai</span>
+      <span><b class="dot login"></b> Login / Streak</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>${fmtDateId(pickDate)}</h2>
+    ${pickedList.length
+      ? pickedList.map(e=>`<div class="ex d"><div class="check-badge">✓</div><div class="t"><b>${esc(e.n)}</b><div class="m">${fmt(e)}</div></div></div>`).join('')
+      : `<p class="m" style="margin:0">${pickedLogin?'Masuk aplikasi (streak tercatat), namun tidak ada latihan yang dicentang pada tanggal ini.':'Tidak ada catatan latihan pada tanggal ini.'}</p>`}
+  </div>
+
+  ${activeDates.length?`<div class="card"><h2>Catatan latihan terakhir</h2>
+    ${activeDates.slice(0,7).map(k=>`<div class="hist-row" onclick="pickDate='${k}';calY=${+k.slice(0,4)};calM=${+k.slice(5,7)-1};render()">
+      <div><b>${fmtDateId(k)}</b><div class="m">${S.hist[k].map(e=>esc(e.n)).join(', ')}</div></div>
+      <span class="pill">${S.hist[k].length} selesai</span>
+    </div>`).join('')}
+  </div>`:''}`;
 }
 
 function kal(){
@@ -166,13 +259,13 @@ function render(){
   const a=$('app');if(FB&&!U&&authReady){a.innerHTML=login();return}
   if(!S){a.innerHTML='<div class="w"><p class="m">Memuat data…</p></div>';return}
   if(!S.profile||editing){a.innerHTML=onboard();return}
-  const tabs=[['latihan','Latihan'],['kalori','Kalori'],['pustaka','Pustaka']];
+  const tabs=[['latihan','Latihan'],['riwayat','Riwayat'],['kalori','Kalori'],['pustaka','Pustaka']];
   a.innerHTML=`<div class="w"><div class="top">${U&&U.photoURL?`<img class="ava" src="${esc(U.photoURL)}" alt="" referrerpolicy="no-referrer">`:''}<h1>Halo, ${esc(S.profile.name)}</h1>${U?'<button class="btn g sm" onclick="out()">Keluar</button>':''}</div>
   <div class="stats"><div class="stat"><div class="n">${S.streak.n}</div><span class="m">Streak hari</span></div>
   <div class="stat"><div class="n">${S.points}</div><span class="m">Poin</span></div>
   <div class="stat"><div class="n">${S.coins}</div><span class="m">Koin</span></div></div>
   <div class="tabs">${tabs.map(t=>`<button class="${cur===t[0]?'on':''}" onclick="cur='${t[0]}';render()">${t[1]}</button>`).join('')}</div>
-  ${cur==='latihan'?lat():cur==='kalori'?kal():pus()}
+  ${cur==='latihan'?lat():cur==='riwayat'?riw():cur==='kalori'?kal():pus()}
   <p class="m" style="margin-top:20px">${syncNote()}</p></div>`;
 }
 
